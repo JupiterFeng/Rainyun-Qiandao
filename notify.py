@@ -101,9 +101,10 @@ push_config = {
 
     'SMTP_SERVER': '',                  # SMTP 发送邮件服务器，形如 smtp.exmail.qq.com:465
     'SMTP_SSL': 'false',                # SMTP 发送邮件服务器是否使用 SSL，填写 true 或 false
-    'SMTP_EMAIL': '',                   # SMTP 收发件邮箱，通知将会由自己发给自己
+    'SMTP_EMAIL': '',                   # SMTP 登录和发件邮箱
+    'SMTP_TO': '',                      # 可选收件邮箱，留空时发送到 SMTP_EMAIL
     'SMTP_PASSWORD': '',                # SMTP 登录密码，也可能为特殊口令，视具体邮件服务商说明而定
-    'SMTP_NAME': '',                    # SMTP 收发件人姓名，可随意填写
+    'SMTP_NAME': '',                    # SMTP 发件人显示名称
 
     'PUSHME_KEY': '',                   # PushMe 的 PUSHME_KEY
     'PUSHME_URL': '',                   # PushMe 的 PUSHME_URL
@@ -673,19 +674,13 @@ def smtp(title: str, content: str) -> None:
         return
     print("SMTP 邮件 服务启动")
 
+    sender = push_config["SMTP_EMAIL"]
+    smtp_to = (push_config.get("SMTP_TO") or "").strip()
+    recipient = smtp_to or sender
     message = MIMEText(content, "plain", "utf-8")
-    message["From"] = formataddr(
-        (
-            Header(push_config.get("SMTP_NAME"), "utf-8").encode(),
-            push_config.get("SMTP_EMAIL"),
-        )
-    )
-    message["To"] = formataddr(
-        (
-            Header(push_config.get("SMTP_NAME"), "utf-8").encode(),
-            push_config.get("SMTP_EMAIL"),
-        )
-    )
+    sender_header = formataddr((Header(push_config["SMTP_NAME"], "utf-8").encode(), sender))
+    message["From"] = sender_header
+    message["To"] = smtp_to or sender_header
     message["Subject"] = Header(title, "utf-8")
 
     try:
@@ -696,14 +691,8 @@ def smtp(title: str, content: str) -> None:
             if push_config.get("SMTP_SSL") == "true"
             else smtplib.SMTP(push_config.get("SMTP_SERVER"), timeout=15)
         )
-        smtp_server.login(
-            push_config.get("SMTP_EMAIL"), push_config.get("SMTP_PASSWORD")
-        )
-        smtp_server.sendmail(
-            push_config.get("SMTP_EMAIL"),
-            push_config.get("SMTP_EMAIL"),
-            message.as_bytes(),
-        )
+        smtp_server.login(sender, push_config["SMTP_PASSWORD"])
+        smtp_server.sendmail(sender, recipient, message.as_bytes())
         smtp_server.close()
         print("SMTP 邮件 推送成功！")
     except Exception as e:

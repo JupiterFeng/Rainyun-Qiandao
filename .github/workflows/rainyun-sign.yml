@@ -129,6 +129,7 @@ jobs:
           SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
           SMTP_SSL: ${{ secrets.SMTP_SSL }}
           SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_NAME: ${{ secrets.SMTP_NAME }}
 

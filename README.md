@@ -90,6 +90,32 @@ pip install -r requirements.txt
 
 ## 使用方法
 
+### Docker 运行
+
+镜像面向 `linux/amd64`，按 GitHub Actions 的方式安装 `requirements.txt`、Google Chrome Stable 和匹配的 ChromeDriver。当前 OpenCV 依赖的 NumPy 版本没有 Python 3.15 的 wheel，因此镜像采用工作流注释中的 Python 3.13 回退版本。
+
+镜像包当前为私有。拉取前请使用有包读取权限的 GitHub 账号登录 `ghcr.io`。
+
+```bash
+docker pull --platform linux/amd64 ghcr.io/jupiterfeng/rainyun-qiandao:latest
+```
+
+将下面这一行填入宿主机的定时任务，只需替换 `your_username` 和 `your_password`。无头模式、ChromeDriver 路径、并发数和重试次数使用镜像默认配置。每次触发执行一轮签到，容器退出后自动删除，命名卷会保留 Cookie。
+
+```bash
+docker run --rm --init -e 'RAINYUN_USER=your_username' -e 'RAINYUN_PASS=your_password' --mount source=rainyun-qiandao-cookies,target=/app/temp/cookies ghcr.io/jupiterfeng/rainyun-qiandao:latest
+```
+
+需要 SMTP 邮件通知时，定时任务可改用下面这条命令。示例使用 SSL 端口 465，`SMTP_EMAIL` 填登录及发件邮箱，`SMTP_PASSWORD` 填 SMTP 授权码或密码，`SMTP_NAME` 填发件人显示名称。通知默认发给 `SMTP_EMAIL`。
+
+```bash
+docker run --rm --init -e 'RAINYUN_USER=your_username' -e 'RAINYUN_PASS=your_password' -e 'SMTP_SERVER=smtp.example.com:465' -e 'SMTP_SSL=true' -e 'SMTP_EMAIL=you@example.com' -e 'SMTP_PASSWORD=your_smtp_auth_code' -e 'SMTP_NAME=雨云签到' --mount source=rainyun-qiandao-cookies,target=/app/temp/cookies ghcr.io/jupiterfeng/rainyun-qiandao:latest
+```
+
+如需指定其他收件人，在镜像名前加入 `-e 'SMTP_TO=recipient@example.com'`。已拉取过镜像的宿主机可先运行上面的 `docker pull` 命令更新 `latest`。
+
+多账号可在定时任务环境中设置 `RAINYUN_USER` 和 `RAINYUN_PASS`，用实际换行分隔各账号和密码，并将命令中的两项 `-e` 参数改为 `-e RAINYUN_USER -e RAINYUN_PASS`。
+
 ### 本地运行
 
 #### 方法一：通过环境变量配置
@@ -175,7 +201,8 @@ MAX_RETRIES=2
 | PUSH_PLUS_USER | Push+群组编码（可选） | 微信 |
 | SMTP_SERVER | SMTP服务器地址 | 邮件 |
 | SMTP_SSL | 是否使用SSL (true/false) | 邮件 |
-| SMTP_EMAIL | 邮箱地址 | 邮件 |
+| SMTP_EMAIL | SMTP 登录和发件邮箱 | 邮件 |
+| SMTP_TO | 可选收件邮箱，留空时发送到 `SMTP_EMAIL` | 邮件 |
 | SMTP_PASSWORD | 邮箱密码 | 邮件 |
 | SMTP_NAME | 发件人姓名 | 邮件 |
 | BARK_PUSH | Bark设备码或完整URL | iOS |
