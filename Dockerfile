@@ -3,7 +3,7 @@ FROM python:3.13-slim-bookworm
 
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends curl unzip; \
+    apt-get install -y --no-install-recommends curl unzip xvfb xauth fonts-wqy-zenhei; \
     curl -fsSL --retry 3 --connect-timeout 10 --max-time 180 \
         -o /tmp/google-chrome-stable.deb \
         https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; \
@@ -44,6 +44,6 @@ RUN useradd --create-home --uid 10001 rainyun \
 COPY rainyun.py notify.py ICR.py stealth.min.js ./
 
 USER rainyun
-CMD ["python", "rainyun.py"]
+CMD ["xvfb-run", "-a", "python", "rainyun.py"]
 
 LABEL org.opencontainers.image.source="https://github.com/JupiterFeng/Rainyun-Qiandao"

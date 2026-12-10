@@ -37,7 +37,7 @@ def _safe_int_env(env_name, default, min_value=None):
 # 模块级配置（供导入复用与测试；语义与原 __main__ 定义保持一致）
 timeout = _safe_int_env("TIMEOUT", 15000, min_value=1000) // 1000   # 等待超时（TIMEOUT 原以毫秒配置）
 debug = os.getenv("DEBUG", "false").lower() == "true"
-linux = os.getenv("LINUX_MODE", "true").lower() == "true" or os.path.exists("/.dockerenv")
+linux = os.getenv("LINUX_MODE", str(sys.platform.startswith("linux"))).lower() == "true"
 user = os.getenv("RAINYUN_USER", "").split("|")[0]
 pwd = os.getenv("RAINYUN_PASS", "").split("|")[0]
 
@@ -271,7 +271,7 @@ def generate_fingerprint_script(account_id: str):
     """
     return fingerprint_script
 
-def init_selenium(account_id: str, proxy: str = None):
+def init_selenium(account_id: str, proxy: str = None, clean_browser: bool = True):
     modules = import_selenium_modules()
     webdriver = modules['webdriver']
     Options = modules['Options']
@@ -287,18 +287,21 @@ def init_selenium(account_id: str, proxy: str = None):
         ops.add_argument(f"--proxy-server=http://{proxy}")
         logger.info(f"浏览器已配置代理: {proxy}")
     
-    user_agent = get_random_user_agent(account_id)
-    ops.add_argument(f"--user-agent={user_agent}")
-    logger.info(f"使用 User-Agent: {user_agent[:50]}...")
+    if not clean_browser:
+        user_agent = get_random_user_agent(account_id)
+        ops.add_argument(f"--user-agent={user_agent}")
+        logger.info(f"使用 User-Agent: {user_agent[:50]}...")
     
     if debug:
         ops.add_experimental_option("detach", True)
     
     ops.add_argument("--window-size=1920,1080")
+    headless = os.getenv("HEADLESS", "false").strip().lower() in ("1", "true", "yes")
+    if headless or (linux and not os.getenv("DISPLAY")):
+        ops.add_argument("--headless")
     
     driver = None
     if linux:
-        ops.add_argument("--headless")
         ops.add_argument("--disable-gpu")
         # 优先使用工作流配置/安装的路径（CHROMEDRIVER_PATH，原为死配置未被读取），
         # 其次 Docker 镜像内置路径，均不存在时由 Selenium Manager 自动管理
@@ -359,43 +362,15 @@ def dismiss_modal_confirm(driver, timeout):
         except Exception:
             return False
 
-def wait_captcha_or_modal(driver, timeout):
-    modules = import_selenium_modules()
-    WebDriverWait = modules['WebDriverWait']
-    EC = modules['EC']
-    By = modules['By']
-    TimeoutException = modules['TimeoutException']
-
-    def find_visible_tcaptcha_iframe():
-        try:
-            iframes = driver.find_elements(By.CSS_SELECTOR, "iframe[id^='tcaptcha_iframe']")
-        except Exception:
-            return None
-        for fr in iframes:
-            try:
-                if fr.is_displayed() and fr.size.get("width", 0) > 0 and fr.size.get("height", 0) > 0:
-                    return fr
-            except Exception:
-                continue
-        return None
-
-    end_time = time.time() + min(timeout, 8)
-    while time.time() < end_time:
-        if dismiss_modal_confirm(driver, timeout):
-            return "modal"
-        try:
-            iframe = find_visible_tcaptcha_iframe()
-            if iframe:
-                return "captcha"
-        except Exception:
-            pass
-        time.sleep(0.3)
-    return "none"
-
 # 「可点击领取」与「已完成」文案。判定顺序必须是 done 优先：
 # 「已签到」包含「签到」，若先判 claim 会导致重复点击。
 CLAIM_KEYWORDS = ("领取奖励", "签到")
-DONE_KEYWORDS = ("已领取", "已签到")
+DONE_KEYWORDS = ("已领取", "已签到", "已完成")
+
+CHECKIN_TASK_CSS = "button.daily-check-in-task"
+CHECKIN_REWARD_CSS = "button.daily-check-in__reward"
+CHECKIN_STATUS_CSS = ".daily-check-in__status"
+CHECKIN_REWARD_PATTERN = re.compile(r"(?<![\d.,])500\s*(?:积分|分)")
 
 def classify_checkin_button(text):
     """把按钮文案归类为 claim / done / empty / unknown。
@@ -451,6 +426,62 @@ def find_earn_element(driver):
         except Exception:
             continue
     return None
+
+def locate_checkin_task(driver):
+    """优先等待新版每日签到按钮，兼容旧版领取入口。"""
+    modules = import_selenium_modules()
+    By = modules['By']
+    EC = modules['EC']
+    try:
+        task = modules['WebDriverWait'](driver, min(timeout, 8)).until(
+            EC.visibility_of_element_located((By.CSS_SELECTOR, CHECKIN_TASK_CSS))
+        )
+        return task, True
+    except modules['TimeoutException']:
+        return find_earn_element(driver), False
+
+def claim_checkin_reward(driver, wait):
+    from selenium.common.exceptions import (
+        ElementClickInterceptedException,
+        NoSuchElementException,
+        NoSuchShadowRootException,
+        StaleElementReferenceException,
+    )
+    from selenium.webdriver.common.by import By
+
+    def find_reward(browser):
+        for button in browser.find_elements(By.CSS_SELECTOR, CHECKIN_REWARD_CSS):
+            try:
+                if (button.is_displayed() and button.is_enabled()
+                        and CHECKIN_REWARD_PATTERN.search(button.text)):
+                    return button
+            except StaleElementReferenceException:
+                continue
+        return False
+
+    reward = wait.until(find_reward, "签到弹窗中未找到可领取的「500 积分」选项")
+    reward.click()
+
+    def click_cap(browser):
+        for widget in browser.find_elements(By.CSS_SELECTOR, "cap-widget"):
+            try:
+                if not widget.is_displayed():
+                    continue
+                trigger = widget.shadow_root.find_element(By.CSS_SELECTOR, ".captcha-trigger")
+                if trigger.is_displayed() and trigger.is_enabled():
+                    trigger.click()
+                    return True
+            except (ElementClickInterceptedException, NoSuchElementException,
+                    NoSuchShadowRootException, StaleElementReferenceException):
+                continue
+        return False
+
+    modules = import_selenium_modules()
+    try:
+        modules['WebDriverWait'](driver, min(timeout, 10)).until(click_cap)
+        logger.info("已点击 Cap 验证按钮")
+    except modules['TimeoutException']:
+        logger.info("未找到可点击的 Cap 验证按钮，继续等待领取结果")
 
 def find_login_button(driver):
     """多策略定位登录按钮。
@@ -700,6 +731,51 @@ def read_points(driver):
         logger.debug(f"读取积分失败: {type(points_error).__name__}")
         return None
 
+def wait_for_checkin_result(driver, wait, is_new_ui, points_before, logger_adapter):
+    from selenium.common.exceptions import StaleElementReferenceException
+    from selenium.webdriver.common.by import By
+
+    confirm_timeout = 60 if is_new_ui else 8
+    deadline = time.monotonic() + confirm_timeout
+    captcha_handled = False
+    modal_dismissed = False
+    while time.monotonic() < deadline:
+        try:
+            if is_new_ui:
+                for status in driver.find_elements(By.CSS_SELECTOR, CHECKIN_STATUS_CSS):
+                    if status.is_displayed() and "已领取" in status.text:
+                        return "签到弹窗显示已领取"
+                for task in driver.find_elements(By.CSS_SELECTOR, CHECKIN_TASK_CSS):
+                    if task.is_displayed() and classify_checkin_button(task.text) == "done":
+                        return "每日签到入口显示已完成"
+            else:
+                task = find_earn_element(driver)
+                if task is not None and classify_checkin_button(task.text) == "done":
+                    return "签到按钮显示已领取或已签到"
+                points_after = read_points(driver)
+                if points_before is not None and points_after is not None and points_after > points_before:
+                    return f"积分 {points_before} -> {points_after}"
+
+            if not modal_dismissed:
+                modal_dismissed = dismiss_modal_confirm(driver, 0)
+            if not captcha_handled:
+                for frame in driver.find_elements(By.CSS_SELECTOR, "iframe[id^='tcaptcha_iframe']"):
+                    if frame.is_displayed() and frame.size["width"] > 0 and frame.size["height"] > 0:
+                        logger_adapter.info("处理签到验证码")
+                        driver.switch_to.frame(frame)
+                        try:
+                            process_captcha(driver, wait)
+                        finally:
+                            driver.switch_to.default_content()
+                        captcha_handled = True
+                        deadline = time.monotonic() + confirm_timeout
+                        break
+        except StaleElementReferenceException:
+            # 弹窗内容重渲染后，下一轮重新查找元素。
+            pass
+        time.sleep(0.5)
+    return None
+
 def get_url_from_style(style):
     import re
     # 与验证码样式解析同理：re.search 返回 None 时直接 .group(1) 会抛误导性 AttributeError
@@ -710,8 +786,6 @@ def get_url_from_style(style):
 
 def run_checkin(account_user=None, account_pwd=None):
     modules = import_selenium_modules()
-    webdriver = modules['webdriver']
-    ActionChains = modules['ActionChains']
     By = modules['By']
     EC = modules['EC']
     WebDriverWait = modules['WebDriverWait']
@@ -734,17 +808,17 @@ def run_checkin(account_user=None, account_pwd=None):
         logger_adapter.info(f"开始执行签到任务...")
         
         logger_adapter.info("初始化 Selenium（账号专属配置）")
-        driver = init_selenium(current_user)
-        
-        # 按脚本所在目录定位，避免工作目录不同导致 FileNotFoundError
-        stealth_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stealth.min.js")
-        with open(stealth_path, mode="r") as f:
-            js = f.read()
-        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": js})
-        
-        fingerprint_js = generate_fingerprint_script(current_user)
-        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": fingerprint_js})
-        logger_adapter.info("已注入浏览器指纹脚本（账号专属指纹）")
+        clean_browser = os.getenv("CLEAN_BROWSER", "true").strip().lower() not in ("0", "false", "no")
+        driver = init_selenium(current_user, clean_browser=clean_browser)
+
+        # 新版 Cap 验证使用 Chrome 的原始浏览器环境。
+        if not clean_browser:
+            stealth_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stealth.min.js")
+            with open(stealth_path, encoding="utf-8") as script:
+                driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": script.read()})
+            fingerprint_js = generate_fingerprint_script(current_user)
+            driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": fingerprint_js})
+            logger_adapter.info("已注入浏览器指纹脚本（账号专属指纹）")
         
         wait = WebDriverWait(driver, timeout)
         
@@ -817,12 +891,11 @@ def run_checkin(account_user=None, account_pwd=None):
         if "/account/reward/earn" not in driver.current_url:
             driver.get("https://app.rainyun.com/account/reward/earn")
 
-        driver.implicitly_wait(5)
         time.sleep(1)
         dismiss_modal_confirm(driver, timeout)
         dismiss_modal_confirm(driver, timeout)
         
-        earn = find_earn_element(driver)
+        earn, is_new_ui = locate_checkin_task(driver)
         if earn is None:
             logger_adapter.error(f"未定位到签到按钮，当前 URL: {driver.current_url}")
             dump_page_hints(driver)
@@ -850,54 +923,22 @@ def run_checkin(account_user=None, account_pwd=None):
         if kind == "done":
             logger_adapter.info(f"今日已签到（按钮显示: {btn_text}）")
         else:
-            points_before = read_points(driver)
-            logger_adapter.info("点击领取奖励")
+            points_before = None if is_new_ui else read_points(driver)
+            logger_adapter.info("打开每日签到弹窗" if is_new_ui else "点击领取奖励")
             earn.click()
-            state = wait_captcha_or_modal(driver, timeout)
-            if state == "captcha":
-                logger_adapter.info("处理验证码")
-                try:
-                    captcha_iframe = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "iframe[id^='tcaptcha_iframe']")))
-                    driver.switch_to.frame(captcha_iframe)
-                    process_captcha(driver, wait)
-                finally:
-                    driver.switch_to.default_content()
-                driver.implicitly_wait(5)
-            else:
-                logger_adapter.info("未触发验证码")
-
-            # 点击后必须确认签到真的生效（按钮文案变为已完成，或积分增加）。
-            # 原实现点击后无论是否生效都返回成功，会掩盖按钮被遮挡、点击无效等问题。
-            verified = False
-            verify_reason = ""
-            for _ in range(3):
-                time.sleep(2)
-                try:
-                    earn_after = find_earn_element(driver)
-                    text_after = (earn_after.text or "").strip() if earn_after else ""
-                    if classify_checkin_button(text_after) == "done":
-                        verified = True
-                        verify_reason = f"按钮文案变为 [{text_after}]"
-                        break
-                    points_after = read_points(driver)
-                    if (points_before is not None and points_after is not None
-                            and points_after > points_before):
-                        verified = True
-                        verify_reason = f"积分 {points_before} -> {points_after}"
-                        break
-                    verify_reason = f"按钮文案 [{text_after}]，积分 {points_before} -> {points_after}"
-                except Exception as verify_error:
-                    verify_reason = f"校验异常: {type(verify_error).__name__}"
-
-            if not verified:
-                # 无法确认存在两种可能：① 今日已签到过（雨云按钮文案不随领取状态变化，
-                # 始终显示「领取奖励」，再次点击积分也不会增加）；② 点击确实无效。
-                # 二者无法区分。若判为失败，会导致每天第二次及以后的所有运行全部报失败，
-                # 因此保守按「已执行点击」处理并记录警告，日志保留以便排查。
-                logger_adapter.warning(
-                    f"点击后未能确认签到生效（{verify_reason}），可能今日已签到过；按已点击处理")
-            else:
-                logger_adapter.info(f"签到已确认生效（{verify_reason}）")
+            if is_new_ui:
+                claim_checkin_reward(driver, wait)
+            verified_by = wait_for_checkin_result(driver, wait, is_new_ui, points_before, logger_adapter)
+            if not verified_by:
+                logger_adapter.warning("点击后未能确认签到生效")
+                dump_page_hints(driver)
+                return {
+                    'status': False, 'msg': '点击后未能确认签到生效',
+                    'points': points_before if points_before is not None else 0,
+                    'username': masked_user,
+                    'retries': retry_stats['count']
+                }
+            logger_adapter.info(f"签到已确认生效（{verified_by}）")
 
         # 积分为展示信息且 XPath 为绝对路径，读取失败不影响签到结论
         current_points = read_points(driver)
@@ -909,7 +950,7 @@ def run_checkin(account_user=None, account_pwd=None):
         logger_adapter.info("签到任务执行成功！")
         return {
             'status': True,
-            'msg': '签到成功',
+            'msg': '今日已签到' if kind == "done" else '签到成功',
             'points': current_points,
             'username': masked_user,
             'retries': retry_stats['count']
@@ -1066,7 +1107,7 @@ def run_all_accounts():
                     entry['result'] = result
 
                     if result['status']:
-                        logger.info(f"✅ 账号 {account_idx} 签到成功")
+                        logger.info(f"✅ 账号 {account_idx} {result['msg']}")
                     else:
                         logger.error(f"❌ 账号 {account_idx} 签到失败: {result['msg']}")
                         entry['retry_count'] += 1
@@ -1145,7 +1186,7 @@ def run_all_accounts():
                 for i, result in enumerate(final_results, 1):
                     if result:
                         if result['status']:
-                            notification_content += f"\n{i}. {result['username']}: ✅ 成功 - 积分 {result['points']}"
+                            notification_content += f"\n{i}. {result['username']}: ✅ {result['msg']} - 积分 {result['points']}"
                         else:
                             notification_content += f"\n{i}. {result['username']}: ❌ 失败 - {result['msg']}"
                 

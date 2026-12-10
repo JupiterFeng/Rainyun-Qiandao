@@ -92,7 +92,7 @@ pip install -r requirements.txt
 
 ### Docker 运行
 
-镜像面向 `linux/amd64`，按 GitHub Actions 的方式安装 `requirements.txt`、Google Chrome Stable 和匹配的 ChromeDriver。当前 OpenCV 依赖的 NumPy 版本没有 Python 3.15 的 wheel，因此镜像采用工作流注释中的 Python 3.13 回退版本。
+镜像面向 `linux/amd64`，与 GitHub Actions 一样使用 Python 3.13、Google Chrome Stable 和匹配的 ChromeDriver，并由 Xvfb 提供虚拟显示以运行新版签到验证。
 
 镜像包当前为私有。拉取前请使用有包读取权限的 GitHub 账号登录 `ghcr.io`。
 
@@ -100,7 +100,7 @@ pip install -r requirements.txt
 docker pull --platform linux/amd64 ghcr.io/jupiterfeng/rainyun-qiandao:latest
 ```
 
-将下面这一行填入宿主机的定时任务，只需替换 `your_username` 和 `your_password`。无头模式、ChromeDriver 路径、并发数和重试次数使用镜像默认配置。每次触发执行一轮签到，容器退出后自动删除，命名卷会保留 Cookie。
+将下面这一行填入宿主机的定时任务，只需替换 `your_username` 和 `your_password`。每次触发执行一轮签到，容器退出后自动删除，命名卷会保留 Cookie。
 
 ```bash
 docker run --rm --init -e 'RAINYUN_USER=your_username' -e 'RAINYUN_PASS=your_password' --mount source=rainyun-qiandao-cookies,target=/app/temp/cookies ghcr.io/jupiterfeng/rainyun-qiandao:latest
@@ -231,7 +231,9 @@ MAX_RETRIES=2
 | MAX_DELAY | 账号错峰启动的随机延时上限（秒，实际在 5 ~ 该值之间随机） | 15 | ❌ |
 | TIMEOUT | 元素等待超时（**毫秒**） | 15000 | ❌ |
 | CHROMEDRIVER_PATH | 指定 ChromeDriver 可执行文件路径；留空则依次尝试 `/usr/local/bin/chromedriver`、`/usr/bin/chromedriver`，都不存在时由 Selenium Manager 自动管理 | - | ❌ |
-| LINUX_MODE | 是否以无头模式运行（true/false） | true | ❌ |
+| LINUX_MODE | 是否采用 Linux 下的 ChromeDriver 路径和启动配置 | 按系统判断 | ❌ |
+| HEADLESS | 是否强制启用无头模式。无桌面的 Linux 可通过 `xvfb-run -a python rainyun.py` 运行新版签到 | false | ❌ |
+| CLEAN_BROWSER | 使用 Chrome 原始浏览器环境（true/false） | true | ❌ |
 | DEBUG | 是否启用调试模式（true/false） | false | ❌ |
 | NOTIFY_ONLY_FAILURE | 仅在有失败账号时推送通知（true/false） | false | ❌ |
 | NOTIFY_ENABLED | 是否推送通知（设为 `false` 可静默运行，主要供手动调试使用） | true | ❌ |

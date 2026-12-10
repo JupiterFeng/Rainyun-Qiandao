@@ -31,7 +31,7 @@ class ButtonClassifyTests(unittest.TestCase):
                 self.assertEqual(rainyun.classify_checkin_button(text), "claim")
 
     def test_done_keywords_are_already_signed(self):
-        for text in ("已领取", "已签到", "今日已领取"):
+        for text in ("已领取", "已签到", "今日已领取", "已完成"):
             with self.subTest(text=text):
                 self.assertEqual(rainyun.classify_checkin_button(text), "done")
 
@@ -48,6 +48,70 @@ class ButtonClassifyTests(unittest.TestCase):
     def test_done_takes_precedence_over_claim_substring(self):
         # 「已签到」包含「签到」，必须先判 done，否则会重复点击
         self.assertEqual(rainyun.classify_checkin_button("已签到"), "done")
+
+
+class NewCheckinFlowTests(unittest.TestCase):
+    def setUp(self):
+        from selenium.webdriver.common.by import By
+
+        self.driver = MagicMock(current_url="https://app.rainyun.com/account/reward/earn", service=None)
+        self.task = MagicMock(text="去签到")
+        self.task.is_displayed.return_value = True
+        self.other_reward = MagicMock(text="1,500 积分")
+        self.reward = MagicMock(text="500 积分")
+        self.widget = MagicMock()
+        self.trigger = self.widget.shadow_root.find_element.return_value
+        self.status = MagicMock(text="等待领取")
+        locators = {
+            rainyun.CHECKIN_TASK_CSS: [self.task],
+            rainyun.CHECKIN_REWARD_CSS: [self.other_reward, self.reward],
+            rainyun.CHECKIN_STATUS_CSS: [self.status],
+            "cap-widget": [self.widget],
+        }
+        self.driver.find_element.side_effect = lambda by, selector: locators[selector][0]
+        self.driver.find_elements.side_effect = lambda by, selector: (
+            locators.get(selector, []) if by == By.CSS_SELECTOR else []
+        )
+
+    def run_checkin(self):
+        now = 0
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        with (
+            patch.dict(os.environ, {"CLEAN_BROWSER": "true"}),
+            patch.object(rainyun, "init_selenium", return_value=self.driver),
+            patch.object(rainyun, "load_cookies"),
+            patch.object(rainyun, "dismiss_modal_confirm", return_value=False),
+            patch.object(rainyun, "dump_page_hints"),
+            patch.object(rainyun, "read_points", return_value=500),
+            patch.object(rainyun.time, "sleep", side_effect=advance),
+            patch.object(rainyun.time, "monotonic", side_effect=lambda: now),
+        ):
+            return rainyun.run_checkin("test-user", "test-password")
+
+    def test_selects_points_reward_and_waits_for_confirmation(self):
+        self.trigger.click.side_effect = lambda: setattr(self.status, "text", "已领取")
+        result = self.run_checkin()
+        self.assertEqual((result["status"], result["msg"]), (True, "签到成功"))
+        self.task.click.assert_called_once()
+        self.other_reward.click.assert_not_called()
+        self.reward.click.assert_called_once()
+        self.trigger.click.assert_called_once()
+
+    def test_unconfirmed_click_returns_failure(self):
+        result = self.run_checkin()
+        self.trigger.click.assert_called_once()
+        self.assertEqual((result["status"], result["msg"]), (False, "点击后未能确认签到生效"))
+
+    def test_completed_task_is_reported_without_claiming_again(self):
+        self.task.text = "已完成"
+        result = self.run_checkin()
+        self.assertEqual((result["status"], result["msg"]), (True, "今日已签到"))
+        self.task.click.assert_not_called()
+        self.reward.click.assert_not_called()
 
 
 class NumericLowerBoundTests(unittest.TestCase):

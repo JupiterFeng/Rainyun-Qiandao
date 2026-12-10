@@ -21,24 +21,19 @@ jobs:
     # 防止脚本挂起（如外部服务无响应）长时间占用运行额度
     timeout-minutes: 30
     permissions:
+      contents: read
       actions: write  # 允许删除缓存
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       
       - name: 设置Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
-          # 说明：runner 镜像已升级至 Ubuntu 26.04，官方 versions-manifest 中
-          # Python 3.9 最高仅提供到 Ubuntu 24.04 构建，故 3.9 会直接报
-          # "The version '3.9' ... was not found for Ubuntu 26.04"，导致「设置Python」
-          # 步骤失败、后续签到步骤全部 skipped。
-          # 现使用最新稳定版 3.15（manifest 已提供 26.04 x64 构建；本项目的 opencv 为
-          # cp37-abi3 稳定 ABI wheel、selenium/requests/webdriver-manager 均为纯 Python，兼容）。
-          # 若后续新版本出现兼容问题，可直接回退为 '3.13' 或 '3.12'。
-          python-version: '3.15'
+          # 与 Docker 使用相同的 Python 版本，确保 OpenCV 和 NumPy 依赖可安装。
+          python-version: '3.13'
       
       - name: 缓存Python依赖
-        uses: actions/cache@v3
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-python-${{ hashFiles('**/requirements.txt') }}
@@ -56,7 +51,7 @@ jobs:
       - name: 安装Chrome和ChromeDriver
         run: |
           sudo apt-get update
-          sudo apt-get install -y google-chrome-stable curl unzip jq
+          sudo apt-get install -y google-chrome-stable curl unzip jq xvfb xauth fonts-wqy-zenhei
           
           CHROME_FULL_VERSION=$(google-chrome --version | grep -oP '\d+\.\d+\.\d+\.\d+')
           CHROME_MILESTONE=$(echo "$CHROME_FULL_VERSION" | cut -d'.' -f1)
@@ -106,7 +101,7 @@ jobs:
         run: mkdir -p temp/cookies
 
       - name: 恢复Cookie缓存
-        uses: actions/cache/restore@v3
+        uses: actions/cache/restore@v6
         with:
           path: temp/cookies
           key: rainyun-cookies-${{ steps.hash.outputs.user_hash }}-${{ github.run_id }}
@@ -114,9 +109,8 @@ jobs:
             rainyun-cookies-${{ steps.hash.outputs.user_hash }}-
       
       - name: 执行签到脚本
-       # 开启debug查看完整过程
         id: signin
-        run: python rainyun.py
+        run: xvfb-run -a python rainyun.py
         env:
           # 请在GitHub仓库的Settings > Secrets and variables > Actions中设置这些密钥
           RAINYUN_USER: ${{ secrets.RAINYUN_USER }}
@@ -150,12 +144,12 @@ jobs:
           # 7. Server 酱推送 - 可选配置
           PUSH_KEY: ${{ secrets.PUSH_KEY }}  # Server 酱密钥（兼容旧版/Turbo版）
           
-          # 设置无头模式环境变量
-          HEADLESS: "true"
+          # 由 Xvfb 提供虚拟显示，Chrome 使用有头模式完成签到验证。
+          HEADLESS: "false"
           # 启用调试日志
           DEBUG: "false"
           # 确保使用系统路径中的ChromeDriver
-          CHROMEDRIVER_PATH: "chromedriver"
+          CHROMEDRIVER_PATH: "/usr/local/bin/chromedriver"
           # 最大并发线程数（默认2）
           MAX_WORKERS: "2"
           # 最大重试次数（修复前该值未被代码读取而实际走默认 2；现生效，设 2 保持原有 3 次尝试的行为不变）
@@ -169,7 +163,7 @@ jobs:
       
       - name: 保存Cookie缓存
         id: savecookie
-        uses: actions/cache/save@v3
+        uses: actions/cache/save@v6
         if: always() && hashFiles('temp/cookies/**') != ''
         with:
           path: temp/cookies
