@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # 抑制被测模块的日志输出，保持测试输出干净
 logging.disable(logging.CRITICAL)
@@ -22,6 +23,7 @@ logging.disable(logging.CRITICAL)
 import rainyun  # noqa: E402
 import ICR  # noqa: E402
 import notify  # noqa: E402
+from fakes import FakeElement, FakePage  # noqa: E402
 
 
 class SafeIntTests(unittest.TestCase):
@@ -88,45 +90,29 @@ class ConvertPositionsTests(unittest.TestCase):
         self.assertEqual(ICR.convert_matches_to_positions([]), [])
 
 
-class FakeElement:
-    def __init__(self, text):
-        self.text = text
-
-    def is_displayed(self):
-        return True
-
-
-class FakeDriver:
-    """按选择器文本关键字返回元素的最小 mock。raise_on 使匹配的选择器抛异常。"""
-
-    def __init__(self, texts=(), raise_on=None):
-        self.texts = list(texts)
-        self.raise_on = raise_on
-
-    def find_elements(self, by, selector):
-        if self.raise_on and self.raise_on in selector:
-            raise RuntimeError("模拟非法选择器")
-        for text in self.texts:
-            if text in selector:
-                return [FakeElement(text)]
-        return []
-
-
 class FindEarnElementTests(unittest.TestCase):
+    """按可见文本多策略定位签到按钮（不依赖脆弱绝对路径）。"""
+
     def test_find_by_text_a(self):
-        element = rainyun.find_earn_element(FakeDriver(["领取奖励"]))
+        page = FakePage()
+        page.register_text("领取奖励", FakeElement("领取奖励"))
+        element = rainyun.find_earn_element(page)
         self.assertIsNotNone(element)
         self.assertEqual(element.text, "领取奖励")
 
     def test_find_by_text_button(self):
-        element = rainyun.find_earn_element(FakeDriver(["签到"]))
-        self.assertIsNotNone(element)
+        page = FakePage()
+        page.register_text("签到", FakeElement("签到"))
+        self.assertIsNotNone(rainyun.find_earn_element(page))
 
     def test_no_match_returns_none(self):
-        self.assertIsNone(rainyun.find_earn_element(FakeDriver([])))
+        self.assertIsNone(rainyun.find_earn_element(FakePage()))
 
     def test_selector_exception_is_swallowed(self):
-        self.assertIsNone(rainyun.find_earn_element(FakeDriver(["领取奖励"], raise_on="领取奖励")))
+        page = FakePage()
+        page.register_text("领取奖励", FakeElement("领取奖励"))
+        page.raise_on = "领取奖励"
+        self.assertIsNone(rainyun.find_earn_element(page))
 
 
 class NotifySendTests(unittest.TestCase):
@@ -163,19 +149,18 @@ class NotifyOneTests(unittest.TestCase):
             self.assertEqual(notify.one(), "")
 
 
-class UnloadIdentityRegressionTests(unittest.TestCase):
-    """回归保护：unload 后 TimeoutException 类身份必须保持一致。
+class BrowserModuleCachingTests(unittest.TestCase):
+    """回归保护：Patchright 模块惰性导入，重复调用必须返回同一实例。
 
-    selenium.common.exceptions 不在卸载列表中，实测重新导入后仍是同一对象；
-    若未来有人把该子模块加入卸载列表，except TimeoutException 将静默失效。
+    并发线程共享同一份模块字典；若每次调用都重新导入，
+    TimeoutError 类身份会变化，except 分支将静默失效。
     """
 
-    def test_timeout_exception_identity_preserved(self):
-        modules_before = rainyun.import_selenium_modules()
-        timeout_before = modules_before["TimeoutException"]
-        rainyun.unload_selenium_modules()
-        modules_after = rainyun.import_selenium_modules()
-        self.assertIs(timeout_before, modules_after["TimeoutException"])
+    def test_repeated_import_returns_same_identity(self):
+        first = rainyun.import_browser_modules()
+        second = rainyun.import_browser_modules()
+        self.assertIs(first, second)
+        self.assertIs(first["TimeoutError"], second["TimeoutError"])
 
 
 class MaskUsernameTests(unittest.TestCase):

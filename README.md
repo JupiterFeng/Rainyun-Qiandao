@@ -1,4 +1,4 @@
-# Rainyun-Qiandao-V2 (Selenium)
+# Rainyun-Qiandao-V2 (Patchright)
 
 ![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/chizw/Rainyun-Qiandao/rainyun-sign.yml?style=flat-square)
 ![Python Version](https://img.shields.io/badge/python-3.9+-blue.svg?style=flat-square)
@@ -12,7 +12,7 @@
 
 ## 项目概述
 
-Rainyun-Qiandao-V2 是一个基于 Selenium 和 ICR（Image Captcha Recognition）的雨云自动签到工具，通过模拟浏览器操作和高级验证码识别，实现雨云账户的自动每日签到以赚取积分。
+Rainyun-Qiandao-V2 是一个基于 Patchright（打补丁的 Playwright）和 ICR（Image Captcha Recognition）的雨云自动签到工具。它驱动真实 Google Chrome，用与真人一致的环境、交互节奏和会话行为完成新版 Cap 验证，并通过 ICR 识别登录/签到中的点选验证码，实现雨云账户的自动每日签到以赚取积分。
 
 ## 功能特性
 
@@ -23,7 +23,7 @@ Rainyun-Qiandao-V2 是一个基于 Selenium 和 ICR（Image Captcha Recognition�
 - ✅ 使用 ICR 模块进行验证码自动识别（旋转分析+模板匹配）
 - ✅ 支持自定义随机延时（5-20秒），避免被系统识别为自动化脚本
 - ✅ 支持在本地环境和 GitHub Actions 中运行
-- ✅ 集成 webdriver-manager 自动匹配 ChromeDriver
+- ✅ Patchright 驱动真实 Google Chrome，无需 ChromeDriver
 - ✅ 详细的日志记录，便于排查问题
 
 ### 多账户支持
@@ -32,9 +32,12 @@ Rainyun-Qiandao-V2 是一个基于 Selenium 和 ICR（Image Captcha Recognition�
 - ✅ 批量重试机制，等待所有账户完成后统一重试失败账户
 - ✅ 账户处理间隔 5-15 秒随机延时
 
-### 浏览器指纹
-- ✅ 随机浏览器指纹（User-Agent、分辨率、语言、时区）
-- ✅ 每个账户使用独立的随机指纹
+### 反检测（针对 Cap 验证）
+- ✅ Patchright 在浏览器源码层抹除自动化标志（`navigator.webdriver`、CDP 泄漏），不依赖可被识破的 JS 指纹补丁
+- ✅ 真实 UA / UA-CH / WebGL / 插件特征天然自洽，不伪造易穿帮的随机指纹
+- ✅ 不做 locale / timezone / viewport 模拟：避免主线程与 Worker 特征不一致（Cap `worker_mismatch`）及窗口几何穿帮
+- ✅ 人类化鼠标轨迹（贝塞尔移动 + hover 停留 + 按压时长）与逐字输入节奏
+- ✅ Cap 状态机：实时读取组件状态并监听 challenge/redeem 请求，失败自动归因
 
 ### Cookie 缓存
 - ✅ Cookie 缓存功能，支持免密登录
@@ -47,12 +50,12 @@ Rainyun-Qiandao-V2 是一个基于 Selenium 和 ICR（Image Captcha Recognition�
 ## 技术栈
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?style=flat-square&logo=python&logoColor=white)
-![Selenium](https://img.shields.io/badge/Selenium-4.27+-43B02A?style=flat-square&logo=selenium&logoColor=white)
+![Patchright](https://img.shields.io/badge/Patchright-1.64+-D97706?style=flat-square)
 ![OpenCV](https://img.shields.io/badge/OpenCV-4.9+-5C3EE8?style=flat-square&logo=opencv&logoColor=white)
 ![Chrome](https://img.shields.io/badge/Chrome-Latest-4285F4?style=flat-square&logo=google-chrome&logoColor=white)
 
 - Python 3.9+
-- Selenium WebDriver 4.27+
+- Patchright 1.64+（Playwright 反检测分支，驱动系统 Chrome）
 - ICR 验证码识别模块（旋转分析+模板匹配）
 - OpenCV 图像处理
 - Google Chrome 浏览器
@@ -63,7 +66,7 @@ Rainyun-Qiandao-V2 是一个基于 Selenium 和 ICR（Image Captcha Recognition�
 
 ![Requirements](https://img.shields.io/badge/requirements-Python%203.9%2B%20Chrome-blue.svg?style=flat-square)
 
-- Python 3.9 或更高版本（**GitHub Actions 已改用 3.15**：新版 runner 镜像为 Ubuntu 26.04，官方不再提供 Python 3.9 的构建，本地建议 3.12 及以上）
+- Python 3.9 或更高版本（Docker 与 GitHub Actions 使用 Python 3.13；本地建议 3.12 及以上，需能安装 Patchright 与 OpenCV wheel）
 - Google Chrome 浏览器
 
 ### 2. 克隆项目
@@ -80,19 +83,19 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. 配置 ChromeDriver
+### 4. 配置浏览器
 
-本项目已集成自动匹配 ChromeDriver 的功能，无需手动下载和配置。工具将按以下顺序尝试：
+本项目使用 Patchright 直接驱动系统安装的 Google Chrome，无需下载或配置 ChromeDriver。
 
-1. 使用 webdriver-manager 自动安装匹配的 ChromeDriver
-2. 使用系统路径中的 ChromeDriver
-3. 尝试常见的备用路径
+- Linux 无桌面环境：通过 `xvfb-run -a python rainyun.py` 提供虚拟显示；
+- 如 Chrome 安装在非标准位置，可设置 `BROWSER_CHANNEL`（默认 `chrome`）或改为 `chromium`；
+- 不要添加 `--disable-gpu`、`--disable-plugins` 一类参数：这些是自动化环境的强特征。
 
 ## 使用方法
 
 ### Docker 运行
 
-镜像面向 `linux/amd64`，与 GitHub Actions 一样使用 Python 3.13、Google Chrome Stable 和匹配的 ChromeDriver，并由 Xvfb 提供虚拟显示以运行新版签到验证。
+镜像面向 `linux/amd64`，与 GitHub Actions 一样使用 Python 3.13、Google Chrome Stable，由 Patchright 直接驱动（无需 ChromeDriver），并由 Xvfb 提供 1920x1080 虚拟屏幕（浏览器使用 1280x720 真实窗口，避免窗口几何特征穿帮）。
 
 镜像包当前为私有。拉取前请使用有包读取权限的 GitHub 账号登录 `ghcr.io`。
 
@@ -230,10 +233,11 @@ MAX_RETRIES=2
 | CHECKIN_RETRY_WAIT | 每轮重试前的等待秒数 | 60 | ❌ |
 | MAX_DELAY | 账号错峰启动的随机延时上限（秒，实际在 5 ~ 该值之间随机） | 15 | ❌ |
 | TIMEOUT | 元素等待超时（**毫秒**） | 15000 | ❌ |
-| CHROMEDRIVER_PATH | 指定 ChromeDriver 可执行文件路径；留空则依次尝试 `/usr/local/bin/chromedriver`、`/usr/bin/chromedriver`，都不存在时由 Selenium Manager 自动管理 | - | ❌ |
-| LINUX_MODE | 是否采用 Linux 下的 ChromeDriver 路径和启动配置 | 按系统判断 | ❌ |
+| CAP_TIMEOUT | 点击 Cap 验证后等待签到生效的秒数（含 PoW 求解时间） | 90 | ❌ |
+| BROWSER_CHANNEL | Patchright 使用的浏览器通道：`chrome`（系统 Chrome）或 `chromium` | chrome | ❌ |
+| WINDOW_SIZE | 浏览器真实窗口尺寸（宽,高）。不要用 Playwright viewport 模拟，否则会触发 Cap 窗口几何检查 | 1280,720 | ❌ |
+| LINUX_MODE | 是否按 Linux 环境判断无头模式（有 `DISPLAY` 时仍用有头模式） | 按系统判断 | ❌ |
 | HEADLESS | 是否强制启用无头模式。无桌面的 Linux 可通过 `xvfb-run -a python rainyun.py` 运行新版签到 | false | ❌ |
-| CLEAN_BROWSER | 使用 Chrome 原始浏览器环境（true/false） | true | ❌ |
 | DEBUG | 是否启用调试模式（true/false） | false | ❌ |
 | NOTIFY_ONLY_FAILURE | 仅在有失败账号时推送通知（true/false） | false | ❌ |
 | NOTIFY_ENABLED | 是否推送通知（设为 `false` 可静默运行，主要供手动调试使用） | true | ❌ |
@@ -244,6 +248,7 @@ MAX_RETRIES=2
 - 账号错峰启动：随机延时 5 ~ `MAX_DELAY` 秒（默认 5-15 秒）
 - 元素等待超时：`TIMEOUT` 默认 15000 毫秒（即 15 秒）
 - 页面加载超时：60 秒（避免页面挂起时长时间阻塞）
+- Cap 验证结果等待：`CAP_TIMEOUT` 默认 90 秒；失败会标注类别（`cap_not_started` / `cap_challenge_failed` / `cap_solving_timeout` / `cap_token_rejected` / `cap_solved_but_unconfirmed`）
 - 验证码识别使用 ICR 模块，支持旋转分析和模板匹配；验证码最多尝试 5 次
 - 验证码图片全程内存传递，不写入共享文件，多账号并发互不影响
 
@@ -310,7 +315,7 @@ MAX_RETRIES=2
 python -m unittest discover -s tests -v
 ```
 
-覆盖范围：账号解析与配置校验、签到按钮定位（mock driver）、通知链路返回值、一言服务超时与失败处理、图像加载失败检测、验证码并发安全回归、selenium 模块卸载后的类身份一致性。
+覆盖范围：账号解析与配置校验、签到按钮定位（Playwright 假页面）、通知链路返回值、一言服务超时与失败处理、图像加载失败检测、验证码并发安全回归、Cap 状态机与失败归因、人类化点击主流程、旧版 Cookie 缓存迁移，以及反检测配置回归（禁止 locale/timezone/viewport 模拟与 init script 注入）。
 
 ## 常见问题
 
@@ -318,11 +323,12 @@ python -m unittest discover -s tests -v
 
 参考 [Linux 环境配置指南](https://github.com/SerendipityR-2022/Rainyun-Qiandao/issues/1#issuecomment-3096198779)。
 
-### 2. 找不到元素或等待超时，报错 `NoSuchElementException`/`TimeoutException`
+### 2. 找不到元素或等待超时（`TimeoutError`）
 
-- 网页加载缓慢，尝试延长超时等待时间
+- 网页加载缓慢，尝试延长超时等待时间（`TIMEOUT`）
 - 更换连接性更好的网络环境
-- 确认 Chrome 浏览器版本与系统兼容
+- 日志中出现 `cap_solving_timeout` 时，可适当调大 `CAP_TIMEOUT`
+- 日志中出现 `cap_token_rejected` / `cap_challenge_failed` 时，优先检查网络与 IP 环境是否被风控
 
 ### 3. 验证码识别失败
 
@@ -346,23 +352,34 @@ pip install -r requirements.txt
 
 ### 5. GitHub Actions 中 Chrome 初始化失败
 
-- 确保 Chrome 和 ChromeDriver 版本匹配
+- 确保系统安装了 Google Chrome（工作流会自动安装 `google-chrome-stable`）
 - 检查 GitHub Actions 日志中的错误信息
-- 项目已优化 Chrome 选项配置，支持 headless 模式
+- 无桌面环境必须通过 `xvfb-run` 启动有头 Chrome
 
-### 6. 多账户并发时出现端口冲突
+### 6. 多账户并发时会互相干扰吗
 
-项目已实现线程锁机制，确保 Chrome 实例按顺序初始化，避免端口冲突。
+不会。每个账号使用独立的 Patchright 实例与浏览器进程，互不共享端口与 Cookie 文件；写入 Cookie 采用临时文件 + 原子替换。
 
 ## GitHub Actions 优化
 
 项目已集成 GitHub Actions 缓存功能，以加快每次运行的速度，主要缓存：
 
 - Python 依赖
-- Chrome 浏览器
 - Cookie 缓存
 
 ## 版本历史
+
+### v3.0 (2026-12-11)
+
+- ✨ 浏览器层由 Selenium + ChromeDriver 迁移到 Patchright + 真实 Google Chrome：在浏览器源码层抹除自动化标志，不再需要 ChromeDriver
+- ✨ 移除 `stealth.min.js` 与随机指纹脚本：JS 猴补可被 `toString`/属性描述符识破，且伪造的 UA（Chrome 153）与容器真实 Chrome（159）不一致，反而成为检测破绽
+- ✨ 新增人类化鼠标轨迹（贝塞尔移动、hover 停留、按压时长）与逐字输入，补齐 Cap 依赖的 pointer 事件链
+- 🔒 不做 locale/timezone/viewport 覆盖：实测 Playwright 的 locale 模拟只改写主线程 `navigator.languages`，Worker 仍为原生值，Cap 服务端据此返回 `worker_mismatch`；viewport 模拟则会让窗口 outer 尺寸超出虚拟屏幕
+- ✨ 新增 Cap 状态机与网络观测：点击后实时读取组件状态、记录 challenge/redeem 状态码，失败归因为 `cap_not_started` / `cap_challenge_failed` / `cap_solving_timeout` / `cap_token_rejected` / `cap_solved_but_unconfirmed` 等稳定类别
+- ✨ 使用真实窗口（`WINDOW_SIZE`，默认 1280x720）+ Xvfb 1920x1080 虚拟屏幕，保证窗口几何自洽
+- ✨ 新增 `CAP_TIMEOUT` 与 `BROWSER_CHANNEL` 配置；旧版 Selenium Cookie 缓存自动转换，无需重新登录
+- 🐛 移除了 `--disable-gpu`、`--disable-plugins`、`--disable-extensions` 等会暴露自动化环境的启动参数
+- 🧪 测试更新为 Playwright 假页面，新增 Cap 状态机、失败归因、Cookie 迁移与人类化点击回归
 
 ### v2.6 (2026-12-06)
 
@@ -429,8 +446,8 @@ pip install -r requirements.txt
 
 ## 工具依赖
 
-- [Selenium](https://www.selenium.dev/) - 自动化测试工具
-- [webdriver-manager](https://github.com/SergeyPirogov/webdriver_manager) - ChromeDriver 自动管理工具
+- [Patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) - 反检测的 Playwright 分支，驱动真实 Chrome
+- [Playwright](https://playwright.dev/) - 浏览器自动化框架（Patchright 的上游）
 - [OpenCV](https://opencv.org/) - 开源计算机视觉库
 
 ## 鸣谢

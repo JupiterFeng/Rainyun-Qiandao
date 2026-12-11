@@ -45,52 +45,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       
-      # 移除Chrome浏览器缓存，因为缓存系统目录可能导致权限问题
-      # 使用webdriver-manager自动管理ChromeDriver，无需缓存
-      
-      - name: 安装Chrome和ChromeDriver
+      # Patchright 直接驱动系统 Google Chrome（channel="chrome"），不再需要 ChromeDriver；
+      # 仅安装真实浏览器与虚拟显示，保证与用户桌面 Chrome 相同的环境特征。
+      - name: 安装Chrome与虚拟显示
         run: |
           sudo apt-get update
-          sudo apt-get install -y google-chrome-stable curl unzip jq xvfb xauth fonts-wqy-zenhei
-          
-          CHROME_FULL_VERSION=$(google-chrome --version | grep -oP '\d+\.\d+\.\d+\.\d+')
-          CHROME_MILESTONE=$(echo "$CHROME_FULL_VERSION" | cut -d'.' -f1)
-          echo "Chrome完整版本: $CHROME_FULL_VERSION"
-          echo "Chrome里程碑版本: $CHROME_MILESTONE"
-          
-          CHROMEDRIVER_VERSION=""
-          
-          JSON_DATA=$(curl -sS --connect-timeout 10 --max-time 60 "https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json")
-          if [ -n "$JSON_DATA" ]; then
-            CHROMEDRIVER_VERSION=$(echo "$JSON_DATA" | jq -r --arg ver "$CHROME_FULL_VERSION" '.versions[] | select(.version == $ver) | .downloads.chromedriver[] | select(.platform == "linux64") | .url' | head -1)
-            if [ -n "$CHROMEDRIVER_VERSION" ]; then
-              echo "找到匹配的ChromeDriver下载链接"
-              curl -sS --connect-timeout 10 --max-time 120 -o /tmp/chromedriver.zip "$CHROMEDRIVER_VERSION"
-              unzip -o /tmp/chromedriver.zip -d /tmp/
-              sudo mv /tmp/chromedriver-linux64/chromedriver /usr/local/bin/chromedriver 2>/dev/null || sudo mv /tmp/chromedriver /usr/local/bin/chromedriver 2>/dev/null
-              sudo chmod +x /usr/local/bin/chromedriver
-              echo "ChromeDriver安装完成: $(chromedriver --version)"
-            fi
-          fi
-          
-          if [ -z "$CHROMEDRIVER_VERSION" ]; then
-            echo "尝试使用里程碑版本查找..."
-            LATEST_VERSION=$(curl -sS --connect-timeout 10 --max-time 60 "https://googlechromelabs.github.io/chrome-for-testing/latest-versions-per-milestone.json" | jq -r ".milestones.\"$CHROME_MILESTONE\".version" 2>/dev/null)
-            if [ -n "$LATEST_VERSION" ] && [ "$LATEST_VERSION" != "null" ]; then
-              echo "里程碑 $CHROME_MILESTONE 最新版本: $LATEST_VERSION"
-              DRIVER_URL="https://storage.googleapis.com/chrome-for-testing-public/${LATEST_VERSION}/linux64/chromedriver-linux64.zip"
-              echo "下载URL: $DRIVER_URL"
-              curl -sS --connect-timeout 10 --max-time 120 -o /tmp/chromedriver.zip "$DRIVER_URL"
-              unzip -o /tmp/chromedriver.zip -d /tmp/
-              sudo mv /tmp/chromedriver-linux64/chromedriver /usr/local/bin/chromedriver
-              sudo chmod +x /usr/local/bin/chromedriver
-              echo "ChromeDriver安装完成: $(chromedriver --version)"
-            else
-              echo "无法获取ChromeDriver版本，尝试使用系统默认"
-              which chromedriver && chromedriver --version || echo "系统无默认chromedriver"
-            fi
-          fi
-      
+          sudo apt-get install -y google-chrome-stable xvfb xauth fonts-wqy-zenhei
+          google-chrome --version
+
       - name: 生成用户名哈希
         id: hash
         run: |
@@ -110,7 +72,7 @@ jobs:
       
       - name: 执行签到脚本
         id: signin
-        run: xvfb-run -a python rainyun.py
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" python rainyun.py
         env:
           # 请在GitHub仓库的Settings > Secrets and variables > Actions中设置这些密钥
           RAINYUN_USER: ${{ secrets.RAINYUN_USER }}
@@ -148,8 +110,6 @@ jobs:
           HEADLESS: "false"
           # 启用调试日志
           DEBUG: "false"
-          # 确保使用系统路径中的ChromeDriver
-          CHROMEDRIVER_PATH: "/usr/local/bin/chromedriver"
           # 最大并发线程数（默认2）
           MAX_WORKERS: "2"
           # 最大重试次数（修复前该值未被代码读取而实际走默认 2；现生效，设 2 保持原有 3 次尝试的行为不变）
